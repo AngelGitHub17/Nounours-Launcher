@@ -108,3 +108,65 @@ CREATE TABLE IF NOT EXISTS nl_auth_codes (
   PRIMARY KEY (code)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+
+-- ---------- v5 : annonces, statistiques, codes cadeaux, testeurs ----------
+
+-- Annonces affichées dans le launcher (« Quoi de neuf », bandeau), éventuellement liées à un projet
+CREATE TABLE IF NOT EXISTS nl_announcements (
+    id          INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    title       VARCHAR(120) NOT NULL,
+    body        TEXT NULL,
+    level       ENUM('info','success','warning','maintenance') NOT NULL DEFAULT 'info',
+    project_id  INT UNSIGNED NULL,
+    banner      TINYINT(1) NOT NULL DEFAULT 0,      -- aussi en bandeau en haut du launcher
+    starts_at   DATETIME NULL,                     -- UTC, NULL = tout de suite
+    ends_at     DATETIME NULL,                     -- UTC, NULL = sans fin
+    discord     TINYINT(1) NOT NULL DEFAULT 0,
+    posted      TINYINT(1) NOT NULL DEFAULT 0,     -- déjà envoyée sur Discord
+    created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    KEY idx_dates (starts_at, ends_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Événements anonymes pour les statistiques (installations, mises à jour, lancements, téléchargements)
+CREATE TABLE IF NOT EXISTS nl_events (
+    id          BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    project_id  INT UNSIGNED NOT NULL,
+    version     VARCHAR(40) NULL,
+    platform    VARCHAR(24) NULL,
+    event       ENUM('install','update','launch','download','remove','unlock') NOT NULL,
+    source      ENUM('launcher','web') NOT NULL DEFAULT 'launcher',
+    device      CHAR(16) NULL,                     -- empreinte anonyme de l'appareil
+    user_id     INT UNSIGNED NULL,
+    created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    KEY idx_proj_date (project_id, created_at),
+    KEY idx_date (created_at),
+    KEY idx_device (device, project_id, event, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Codes cadeaux : des pièces, ou une version débloquée
+CREATE TABLE IF NOT EXISTS nl_codes (
+    code        VARCHAR(24) PRIMARY KEY,
+    kind        ENUM('coins','release') NOT NULL,
+    coins       INT UNSIGNED NOT NULL DEFAULT 0,
+    release_id  INT UNSIGNED NULL,
+    max_uses    INT UNSIGNED NOT NULL DEFAULT 1,   -- 0 = illimité
+    uses        INT UNSIGNED NOT NULL DEFAULT 0,
+    expires_at  DATETIME NULL,
+    note        VARCHAR(120) NULL,
+    created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS nl_code_uses (
+    code        VARCHAR(24) NOT NULL,
+    user_id     INT UNSIGNED NOT NULL,
+    created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (code, user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Testeurs : comptes qui reçoivent les versions bêta d'un projet réservé aux testeurs
+CREATE TABLE IF NOT EXISTS nl_testers (
+    project_id  INT UNSIGNED NOT NULL,
+    user_id     INT UNSIGNED NOT NULL,
+    created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (project_id, user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

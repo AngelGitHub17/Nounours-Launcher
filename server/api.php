@@ -14,6 +14,7 @@
  *   ?r=asset&id=N[&u&e&s]            → téléchargement relais (fichiers protégés, dépôts privés, dossiers du serveur)
  *   ?r=auth/start, auth/poll (POST)  → connexion du launcher avec un code ; ?r=auth/me ; auth/logout (POST)
  *   ?r=unlock (POST, connecté)       → débloquer une version avec des pièces
+ *   ?r=me/hub (connecté)             → accueil : notifications, messages, défis, agenda, live, NSDKPlus, reprise NounoursTV ; ?r=me/read (POST)
  *   ?r=download[&slug=xxx][&platform=auto|windows-x86_64|…][&kind=…][&channel=…]  → redirige vers le bon installeur
  * Admin (POST, Authorization: Bearer <jeton>) :
  *   ?r=admin/projects, admin/project/save, admin/project/delete,
@@ -41,6 +42,7 @@ if (!$isAdmin && $route !== 'asset' && $route !== 'download' && function_exists(
     register_shutdown_function(function (): void {
         @fastcgi_finish_request();
         try { nl_watch_tick(); } catch (Throwable $e) { nl_watch_log('tick : ' . $e->getMessage()); }
+        try { nl_discord_tick(); } catch (Throwable $e) { nl_watch_log('discord : ' . $e->getMessage()); }
     });
 }
 
@@ -85,6 +87,14 @@ try {
         case 'auth/me':     route_auth_me();
         case 'auth/logout': route_auth_logout();
         case 'unlock':      route_unlock();
+        case 'news':        route_news();
+        case 'me/coins':    route_me_coins();
+        case 'redeem':      route_redeem();
+        case 'stats/event': route_stats_event();
+        case 'me/hub':      require __DIR__ . '/lib/hub.php'; route_me_hub();
+        case 'me/read':     require __DIR__ . '/lib/hub.php'; route_me_read();
+        case 'prefs/get':   require __DIR__ . '/lib/prefs.php'; route_prefs_get();
+        case 'prefs/put':   require __DIR__ . '/lib/prefs.php'; route_prefs_put();
 
         case 'status':
             require __DIR__ . '/lib/status.php';
@@ -177,7 +187,7 @@ function route_update_check(): never
 
     $projects = nl_load(nl_viewer_level(), $slug);
     if (!$projects) { nl_fail('Projet introuvable', 404); }
-    $l = nl_latest_for(reset($projects), $platform, q_channel(), $kind);
+    $l = nl_latest_for(reset($projects), $platform, nl_effective_channel(reset($projects), q_channel()), $kind);
 
     if (!$l || nl_vcmp($l['release']['version'], $current) <= 0) {
         nl_json(['update' => false, 'current' => $current, 'latest' => $l['release']['version'] ?? null]);
@@ -214,7 +224,7 @@ function route_launcher_update(): never
 
     $projects = nl_load(0, (string)nl_config()['launcher_slug']);
     if (!$projects) { nl_no_content(); }
-    $l = nl_latest_for(reset($projects), $platform, q_channel(), 'updater');
+    $l = nl_latest_for(reset($projects), $platform, nl_effective_channel(reset($projects), q_channel()), 'updater');
     if (!$l || empty($l['asset']['signature']) || nl_vcmp($l['release']['version'], $current) <= 0) {
         nl_no_content();
     }
@@ -258,6 +268,7 @@ function route_download(): never
         nl_db()->prepare("INSERT INTO nl_settings (k, v) VALUES (?, '1') ON DUPLICATE KEY UPDATE v = CAST(v AS UNSIGNED) + 1")
                ->execute(['dl:' . $slug]);
     } catch (Throwable) { /* le compteur ne doit jamais bloquer un téléchargement */ }
+    nl_log_event((int)$best['release']['project_id'], 'download', 'web', $best['release']['version'], $platform, null, null);
     $url = nl_asset_url_for($best['asset'], $best['release'], reset($projects));
     if ($url === null) { // version verrouillée : on renvoie vers la page pour se connecter / débloquer
         header('Location: ' . (rtrim((string)$cfg['base_url'], '/') . '/'), true, 302);

@@ -1,6 +1,8 @@
 // NounoursLauncher — interface
 import { DEFAULT_API, LS, apiUrl, loadCatalog, loadStatus, loadProject, clearCache, auth, authStart, authPoll, authMe, authLogout, unlockRelease, adminCall } from './api.js';
 import { esc, md } from './md.js';
+import { setupExtras, newsHtml, statusHtml, refreshNews, renderBanner, onStatus, notify, NOTIFY_DEFAULTS, openPalette, openCoins, createShortcut, repairProject, renderDownloadsSize, cleanDownloads, statsEvent, playMinecraft } from './extras.js';
+import { setupAdmin, adminViewHtml, switchTab } from './admin.js';
 
 const isTauri = '__TAURI_INTERNALS__' in window;
 const isMobilePlatform = pf => pf === 'android' || pf === 'ios';
@@ -20,7 +22,7 @@ const TYPES = {
 const STATUS = { online: 'Disponible', beta: 'Bêta', dev: 'En développement', archived: 'Archivé' };
 const PLATFORM_NAMES = {
   'windows-x86_64': 'Windows', 'windows-aarch64': 'Windows ARM', 'darwin-aarch64': 'macOS', 'darwin-x86_64': 'macOS (Intel)',
-  'linux-x86_64': 'Linux', 'linux-aarch64': 'Linux ARM', android: 'Android', ios: 'iOS', web: 'Web', server: 'Serveur',
+  'linux-x86_64': 'Linux', 'linux-aarch64': 'Linux ARM', android: 'Android', ios: 'iOS', web: 'Web', server: 'Serveur', any: 'tous les systèmes',
 };
 
 // ---------- Préférences (Réglages) ----------
@@ -35,6 +37,8 @@ const DEFAULT_PREFS = {
   showArchived: false,
   groupByType: true,
   launcherUpdates: 'auto', // auto | ask
+  notify: { ...NOTIFY_DEFAULTS }, // notifications système par type
+  stats: true,            // statistiques anonymes (installations, lancements)
 };
 const ACCENTS = [
   ['#ff9a1f', 'Orange NounoursCorp'], ['#3d9bff', 'Bleu'], ['#9b6bff', 'Violet'], ['#2fc788', 'Vert'],
@@ -96,6 +100,8 @@ async function initNative() {
   const { listen } = await import('@tauri-apps/api/event');
   state.platform = await invoke('platform_key');
   state.appVersion = await getVersion();
+  try { state.sys = await invoke('system_info'); } catch { state.sys = null; }
+  document.body.classList.toggle('nounoursos', state.sys?.os_id === 'nounoursos');
   document.body.classList.toggle('mobile', isMobilePlatform(state.platform));
   if (isMobilePlatform(state.platform)) return; // pas d'installation d'applis ni de suivi sur mobile
   await loadInstalled();
@@ -158,7 +164,7 @@ async function refreshCatalog({ silent = false } = {}) {
 
 async function refreshStatus() {
   const s = await loadStatus();
-  if (s) { state.status = s; renderGrid(); renderNet(); }
+  if (s) { const prev = state.status; state.status = s; onStatus(prev, s); renderGrid(); renderNet(); }
 }
 
 // ---------- Rendu ----------
@@ -198,15 +204,21 @@ function render() {
 function renderNav() {
   const counts = {};
   state.projects.forEach(p => { counts[p.type] = (counts[p.type] || 0) + 1; });
+  const n = state.news;
+  const fresh = n ? n.recent.filter(r => Date.now() - Date.parse(r.date) < 7 * 86400e3).length + n.announcements.length : 0;
+  const tracked = state.projects.filter(p => p.has_status);
+  const down = tracked.filter(p => state.status[p.slug] && !state.status[p.slug].up).length;
   const items = [
+    ['news', '✨', 'Quoi de neuf', 0, fresh],
     ['all', '🏠', 'Tous les projets', state.projects.length],
     ['fav', '★', 'Favoris', state.projects.filter(p => state.favs.has(p.slug)).length],
     ...(canInstall() ? [['mine', '📦', 'Mes applis', state.projects.filter(p => state.installed[p.slug]).length, pendingUpdates().length]] : []),
     ...Object.entries(TYPES).filter(([t]) => counts[t]).map(([t, v]) => [t, v.icon, v.label, counts[t]]),
+    ...(tracked.length ? [['status', '📡', 'État des services', 0, down]] : []),
     ...(isAdmin() ? [['admin', '🛠', 'Administration', 0, state.admin.pending.length]] : []),
   ];
   $('#nav').innerHTML = items.map(([v, ic, label, n, upd]) =>
-    `<button class="navbtn ${state.view === v ? 'on' : ''}" data-view="${v}" title="${esc(label)}"><span class="ic">${ic}</span><span class="lbl">${esc(label)}</span>${v === 'admin' && !upd ? '' : upd ? (v === 'admin' ? `<span class="count upd" title="Versions en attente">${upd}</span>` : `<span class="count upd" title="Mises à jour">${upd}↑</span>`) : `<span class="count">${n}</span>`}</button>`
+    `<button class="navbtn ${state.view === v ? 'on' : ''}" data-view="${v}" title="${esc(label)}"><span class="ic">${ic}</span><span class="lbl">${esc(label)}</span>${['admin', 'news', 'status'].includes(v) && !upd ? '' : upd ? (v === 'admin' ? `<span class="count upd" title="Versions en attente">${upd}</span>` : v === 'news' ? `<span class="count upd" title="Nouveautés de la semaine">${upd}</span>` : v === 'status' ? `<span class="count bad" title="Services hors ligne">${upd}</span>` : `<span class="count upd" title="Mises à jour">${upd}↑</span>`) : `<span class="count">${n}</span>`}</button>`
   ).join('');
 }
 
@@ -232,12 +244,14 @@ function renderNet() {
 
 function renderHeader() {
   const v = state.view;
-  $('#title').textContent = v === 'all' ? 'Tous les projets' : v === 'fav' ? 'Favoris' : v === 'mine' ? 'Mes applis' : v === 'admin' ? 'Administration' : TYPES[v]?.label ?? 'Projets';
+  $('#title').textContent = v === 'all' ? 'Tous les projets' : v === 'fav' ? 'Favoris' : v === 'mine' ? 'Mes applis' : v === 'admin' ? 'Administration' : v === 'news' ? 'Quoi de neuf' : v === 'status' ? 'État des services' : TYPES[v]?.label ?? 'Projets';
   const n2 = pendingUpdates().length;
   $('#updateAll').classList.toggle('hidden', !n2);
   $('#updateAll').textContent = `Tout mettre à jour (${n2})`;
   const n = visibleProjects().length;
   if (v === 'admin') { $('#subtitle').textContent = `Catalogue du launcher · ${state.user?.name || ''}`; return; }
+  if (v === 'news') { $('#subtitle').textContent = 'Annonces, dernières sorties et versions à venir'; return; }
+  if (v === 'status') { $('#subtitle').textContent = 'Sites, serveur Minecraft et services NounoursCorp, en direct'; return; }
   $('#subtitle').textContent = state.loading ? 'Chargement du catalogue…' : `${n} projet${n > 1 ? 's' : ''} · ${PLATFORM_NAMES[state.platform] || state.platform}`;
 }
 
@@ -357,6 +371,8 @@ async function installProject(p, { quiet = false, pick = null } = {}) {
     } });
     delete state.progress[p.slug];
     await loadInstalled();
+    statsEvent(was ? 'update' : 'install', p.slug, rel.version, state.platform);
+    if (quiet) notify('updates', `${p.name} mis à jour`, `${relName(rel)} est installée.`);
     toast(p.type === 'pack' ? `${p.name} ${relName(rel)} ajouté aux packs de ressources de Minecraft`
       : was ? `${p.name} : ${relName(rel)} installée` : `${p.name} est installé`);
     return true;
@@ -372,11 +388,12 @@ async function installProject(p, { quiet = false, pick = null } = {}) {
 
 async function launchProject(p) {
   const b = bestAsset(p), inst = state.installed[p.slug];
-  if (b && inst && b.rel.mandatory && cmpVer(b.rel.version, inst.version) > 0) {
+  if (b && inst && !state.offline && b.rel.mandatory && cmpVer(b.rel.version, inst.version) > 0) {
     toast(`Mise à jour obligatoire de ${p.name}…`);
     if (!(await installProject(p))) return;
   }
-  try { await invoke('launch_app', { slug: p.slug }); toast(`${p.name} démarre…`); }
+  if (p.maintenance) toast(`${p.name} est en maintenance${p.maintenance.message ? ' : ' + p.maintenance.message : ''}`, 'err');
+  try { await invoke('launch_app', { slug: p.slug }); toast(`${p.name} démarre…`); statsEvent('launch', p.slug, inst?.version, state.platform); }
   catch (e) { toast(String(e), 'err'); }
 }
 
@@ -387,7 +404,7 @@ async function removeProject(p) {
     ? `Désinstaller ${p.name} ? Ses fichiers seront supprimés.`
     : `Retirer ${p.name} du launcher ? Il a été installé dans le système : pour le supprimer complètement, passe par les paramètres de ton ordinateur.`;
   if (!confirm(msg)) return;
-  try { await invoke('remove_app', { slug: p.slug }); await loadInstalled(); toast(`${p.name} retiré`); render(); openDetail(p.slug, true); }
+  try { await invoke('remove_app', { slug: p.slug }); statsEvent('remove', p.slug, inst.version, state.platform); await loadInstalled(); toast(`${p.name} retiré`); render(); openDetail(p.slug, true); }
   catch (e) { toast(String(e), 'err'); }
 }
 
@@ -397,6 +414,7 @@ async function updateAll({ auto = false } = {}) {
 }
 
 function statusBadge(p) {
+  if (p.maintenance) return `<span class="dot maint"></span>Maintenance`;
   const s = state.status[p.slug];
   if (s) {
     const extra = s.minecraft ? ` · ${s.minecraft.online}/${s.minecraft.max} joueurs` : '';
@@ -437,9 +455,11 @@ function renderGrid() {
   }
   if (state.view === 'admin') {
     if (!isAdmin()) { state.view = 'all'; return render(); }
-    box.innerHTML = adminHtml();
+    box.innerHTML = adminViewHtml();
     return;
   }
+  if (state.view === 'news') { box.innerHTML = newsHtml(); return; }
+  if (state.view === 'status') { box.innerHTML = statusHtml(); return; }
   const list = visibleProjects();
   let html = '';
   if (state.error && !state.projects.length) {
@@ -499,6 +519,8 @@ async function openDetail(slug, refresh = false) {
             <span class="chip">${esc(TYPES[p.type]?.one || p.type)}</span>
             ${p.status !== 'online' ? `<span class="chip st-${esc(p.status)}">${esc(STATUS[p.status] || p.status)}</span>` : ''}
             ${rel ? `<span class="chip">${esc(relName(rel))}${rel.channel === 'beta' ? ' bêta' : ''}</span>` : ''}
+            ${p.beta === 'tester' ? '<span class="chip mine" title="Tu reçois les versions bêta de ce projet">🧪 Testeur</span>' : ''}
+            ${p.maintenance ? '<span class="chip st-dev">🛠️ Maintenance</span>' : ''}
             ${(p.tags || []).map(t => `<span class="chip ghost">#${esc(t)}</span>`).join('')}
           </div>
         </div>
@@ -511,13 +533,17 @@ async function openDetail(slug, refresh = false) {
         ${act.kind === 'unlock' ? `<button class="btn lock" data-act="unlock" data-slug="${esc(p.slug)}" data-rel="${act.rel.id}">${esc(lockLabel(act.rel.access))}</button>` : ''}
         ${act.kind === 'download' ? `<button class="btn primary" data-open="${esc(asset.url)}">${state.platform === 'android' ? 'Installer sur Android' : 'Télécharger pour ' + esc(PLATFORM_NAMES[state.platform] || state.platform)}${asset.size ? ` · ${fmtSize(asset.size)}` : ''}</button>` : ''}
         ${p.website_url ? `<button class="btn ${['launch', 'install', 'download', 'busy'].includes(act.kind) ? '' : 'primary'}" data-open="${esc(p.website_url)}">Ouvrir ${p.type === 'site' ? 'le site' : "l'appli web"} ↗</button>` : ''}
+        ${p.minecraft && canInstall() ? `<button class="btn go" data-play-mc="${esc(p.slug)}" title="Ajoute le serveur et le pack de ressources dans Minecraft, puis l'ouvre">⛏️ Jouer sur ${esc(p.name)}</button>` : p.minecraft ? `<button class="btn ghost" data-copy-text="${esc(p.minecraft.address)}" title="Copier l'adresse du serveur">⛏️ ${esc(p.minecraft.address)}</button>` : ''}
         ${p.repo_url ? `<button class="btn ghost" data-open="${esc(p.repo_url)}">Code source ↗</button>` : ''}
         ${isAdmin() ? `<button class="btn ghost" data-admin-panel="${esc(p.slug)}" title="Ouvrir ce projet dans le panel d'administration">🛠 Gérer</button>` : ''}
+        ${inst && canInstall() && p.type !== 'pack' ? `<button class="btn ghost" data-shortcut="${esc(p.slug)}" title="Raccourci sur le bureau et dans le menu des applications">📌 Raccourci</button>` : ''}
+        ${inst && canInstall() ? `<button class="btn ghost" data-repair="${esc(p.slug)}" title="Retélécharge et réinstalle la version installée">🔧 Réparer</button>` : ''}
         ${inst ? `<button class="btn ghost danger" data-remove="${esc(p.slug)}">${inst.removable ? 'Désinstaller' : 'Retirer du launcher'}</button>` : ''}
       </div>
       <div class="prog wide ${state.progress[p.slug] ? '' : 'hidden'}" data-prog="${esc(p.slug)}"><span></span><div class="progress"><i></i></div></div>
       ${inst ? `<p class="hint">Installé : v${esc(inst.version)}${inst.exists ? '' : ' — <b>programme introuvable</b>, réinstalle-le'}${b?.rel.mandatory && cmpVer(b.rel.version, inst.version) > 0 ? ' · <b>mise à jour obligatoire</b>' : ''}</p>` : ''}
       ${!asset && !lockedRel(p) && others.length ? `<p class="hint">Disponible aussi sur : ${esc(others.join(', '))}</p>` : ''}
+      ${p.maintenance ? `<div class="lockbox maint"><div class="lk-ic">🛠️</div><div><p><b>${esc(p.name)} est en maintenance.</b></p>${p.maintenance.message ? `<p class="muted">${esc(p.maintenance.message)}</p>` : ''}</div></div>` : ''}
       ${lockBox(p)}
       ${(p.upcoming || []).length ? `<h3 class="section">Bientôt</h3><div class="soon-list">${p.upcoming.map(r => `
         <div class="soon-item">
@@ -544,6 +570,7 @@ async function openDetail(slug, refresh = false) {
   if (!(p.platforms || []).some(x => x !== 'web')) return;
   try {
     const full = await loadProject(p.slug, state.platform, state.channel);
+    if (full.offline && $('#releases')) $('#releases').dataset.offline = '1';
     const rels = (full.releases || []).filter(r => r.notes || r.assets.length);
     state.releases[p.slug] = rels;
     const inst = state.installed[p.slug];
@@ -569,7 +596,7 @@ async function openDetail(slug, refresh = false) {
         </article>`;
     if (rels.length && $('#releases')) {
       const first = rels.slice(0, 3), more = rels.slice(3, 20);
-      $('#releases').innerHTML = `<h3 class="section">Nouveautés</h3>` + first.map(relHtml).join('')
+      $('#releases').innerHTML = `<h3 class="section">Nouveautés${full.offline ? ' <span class="muted small">(copie hors ligne)</span>' : ''}</h3>` + first.map(relHtml).join('')
         + (more.length ? `<details class="more-rels"><summary>Voir les ${more.length} versions précédentes</summary>${more.map(relHtml).join('')}</details>` : '');
     }
   } catch { /* hors ligne : pas d'historique */ }
@@ -638,6 +665,7 @@ function renderAccount() {
         <div><b>${esc(u.name)}</b><div class="muted">@${esc(u.username || '')}</div></div>
       </div>
       <div class="coins"><span>🪙</span><b>${u.coins}</b> pièces</div>
+      <div class="row"><button class="btn" data-coins="history">🪙 Historique et déblocages</button><button class="btn" data-coins="redeem">🎁 Code cadeau</button></div>
       ${u.admin ? `<p><button class="btn" data-view="admin" data-close>🛠 Administration du launcher</button></p>` : ''}
       <p class="muted small">Les pièces se gagnent sur les sites NounoursCorp. Elles débloquent des versions réservées, définitivement pour ton compte.</p>
       <div class="row"><button class="btn" id="acctRefresh">Actualiser</button><button class="btn ghost danger" id="acctLogout">Se déconnecter</button></div>`
@@ -734,7 +762,7 @@ async function loadAdmin() {
   }
   if (before !== null && before === JSON.stringify(state.admin.pending) && !state.admin.error) return; // rien de neuf
   renderNav();
-  if (state.view === 'admin') renderGrid();
+  if (state.view === 'admin' && state.adm?.tab === 'pending') renderGrid();
 }
 
 function adminHtml() {
@@ -747,7 +775,7 @@ function adminHtml() {
         <span class="adm-sched"><input type="datetime-local" min="${minLocal}" data-adm-date="${r.id}"><button class="btn sm" data-adm-sched="${r.id}">Programmer</button></span>
         <button class="btn sm ghost" data-admin-panel="${esc(r.slug)}">Détails…</button>
       </div>`).join('');
-  return `<div class="admin-view">
+  return `<div>
     <div class="adm-actions">
       <button class="btn primary" data-admin-panel="">🛠 Ouvrir le panel complet</button>
       <button class="btn" data-admin-watch>🔎 Chercher les nouvelles versions</button>
@@ -820,6 +848,7 @@ async function checkUpdate(manual = false, { startup = false } = {}) {
   if (!isTauri) { msg("Les mises à jour ne fonctionnent que dans l'application installée."); return; }
   if (state.platform === 'android') return checkUpdateAndroid(manual);
   if (state.platform === 'ios') { msg("Sur iPhone, les mises à jour passent par l'App Store / TestFlight."); return; }
+  if (state.sys?.managed) { msg(`Installé par ${state.sys.os_id === 'nounoursos' ? 'NounoursOS' : 'le système'} : les mises à jour arrivent avec celles du système (APT).`); return; }
   if (UPD.checking || state.update?.busy) return;
   UPD.checking = true;
   msg('Recherche…');
@@ -988,12 +1017,16 @@ function renderSettings() {
   renderAutostart();
   renderUpdateInfo();
   document.querySelectorAll('#channelSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === state.channel));
-  $('#versionInfo').textContent = `Version installée : ${state.appVersion} · ${PLATFORM_NAMES[state.platform] || state.platform}`;
+  $('#versionInfo').textContent = `Version installée : ${state.appVersion} · ${state.sys?.os_name || PLATFORM_NAMES[state.platform] || state.platform}${state.sys?.managed ? ' · mises à jour par le système (APT)' : ''}`;
   $('#apiUrl').value = apiUrl();
   $('#autoApps').checked = state.autoApps;
   document.querySelectorAll('.desktop-apps').forEach(el => el.classList.toggle('hidden', !canInstall()));
   $('#launcherUpdMode').classList.toggle('hidden', isMobilePlatform(state.platform));
   if (canInstall()) invoke('apps_folder').then(d => { $('#appsDir').textContent = d; }).catch(() => {});
+  const nt = { ...NOTIFY_DEFAULTS, ...(prefs.notify || {}) };
+  document.querySelectorAll('[data-notify]').forEach(c => { c.checked = !!nt[c.dataset.notify]; });
+  $('#statsOpt').checked = prefs.stats !== false;
+  renderDownloadsSize();
 }
 
 // ---------- Événements ----------
@@ -1001,7 +1034,7 @@ function renderSettings() {
 document.addEventListener('click', async e => {
   const t = e.target;
   const nav = t.closest('[data-view]');
-  if (nav) { state.view = nav.dataset.view; LS.set('nl.view', state.view); render(); $('#content').scrollTop = 0; return; }
+  if (nav) { goView(nav.dataset.view); if (nav.hasAttribute('data-close')) hideOverlays(); return; }
 
   const fav = t.closest('[data-fav]');
   if (fav) {
@@ -1041,6 +1074,23 @@ document.addEventListener('click', async e => {
     return;
   }
   if (t.closest('#accountBtn')) { openAccount(); return; }
+  const det = t.closest('[data-detail]');
+  if (det && !t.closest('button:not([data-detail])')) { hideOverlays(); openDetail(det.dataset.detail); return; }
+  if (t.closest('[data-update-all]')) { updateAll(); return; }
+  const bh = t.closest('[data-banner-hide]');
+  if (bh) { LS.set('nl.banner.hidden', [...LS.get('nl.banner.hidden', []), +bh.dataset.bannerHide].slice(-50)); renderBanner(); return; }
+  const co = t.closest('[data-coins]');
+  if (co) { openCoins(co.dataset.coins); return; }
+  const mc = t.closest('[data-play-mc]');
+  if (mc) { const p = state.projects.find(x => x.slug === mc.dataset.playMc); if (p) playMinecraft(p); return; }
+  const ct = t.closest('[data-copy-text]');
+  if (ct) { navigator.clipboard.writeText(ct.dataset.copyText).then(() => toast('Adresse copiée : colle-la dans Minecraft → Multijoueur')).catch(() => {}); return; }
+  const sc = t.closest('[data-shortcut]');
+  if (sc) { const p = state.projects.find(x => x.slug === sc.dataset.shortcut); if (p) createShortcut(p); return; }
+  const rp = t.closest('[data-repair]');
+  if (rp) { const p = state.projects.find(x => x.slug === rp.dataset.repair); if (p) repairProject(p); return; }
+  if (t.id === 'openPalette' || t.closest('#openPalette')) { openPalette(); return; }
+  if (t.id === 'cleanDownloads') { cleanDownloads(); return; }
   const ap = t.closest('[data-admin-panel]');
   if (ap) { openAdminPanel(ap.dataset.adminPanel); return; }
   const pub = t.closest('[data-adm-pub]');
@@ -1096,7 +1146,20 @@ document.addEventListener('keydown', e => {
 
 $('#search').addEventListener('input', e => { state.query = e.target.value; renderGrid(); });
 $('#refresh').addEventListener('click', () => { refreshCatalog(); refreshStatus(); toast('Catalogue actualisé'); });
-$('#openSettings').addEventListener('click', () => { renderSettings(); $('#updateMsg').textContent = ''; showOverlay('#settings'); });
+$('#openSettings').addEventListener('click', openSettings);
+function openSettings() { renderSettings(); $('#updateMsg').textContent = ''; showOverlay('#settings'); }
+function goView(v) {
+  state.view = v; LS.set('nl.view', v); render(); $('#content').scrollTop = 0;
+  if (v === 'news') refreshNews();
+  if (v === 'status') refreshStatus();
+  if (v === 'admin') switchTab(state.adm.tab);
+}
+function setCoins(n) {
+  if (!state.user) return;
+  state.user = { ...state.user, coins: n }; LS.set('nl.user', state.user);
+  renderAccountBtn();
+  if (!$('#account').classList.contains('hidden')) renderAccount();
+}
 $('#checkUpdate').addEventListener('click', () => checkUpdate(true));
 
 $('#channelSeg').addEventListener('click', e => {
@@ -1153,6 +1216,12 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if
 $('#content').addEventListener('scroll', e => $('#toTop').classList.toggle('show', e.target.scrollTop > 500), { passive: true });
 $('#toTop').addEventListener('click', () => $('#content').scrollTo({ top: 0 }));
 
+document.querySelectorAll('[data-notify]').forEach(c => c.addEventListener('change', async () => {
+  prefs.notify = { ...NOTIFY_DEFAULTS, ...(prefs.notify || {}), [c.dataset.notify]: c.checked };
+  savePrefs();
+  if (c.checked) notify(c.dataset.notify, 'Notifications activées', 'NounoursLauncher te préviendra ici.');
+}));
+$('#statsOpt').addEventListener('change', e => { prefs.stats = e.target.checked; savePrefs(); });
 $('#autoApps').addEventListener('change', e => { state.autoApps = e.target.checked; LS.set('nl.autoApps', state.autoApps); });
 $('#clearCache').addEventListener('click', () => { clearCache(); refreshCatalog(); toast('Cache vidé'); });
 
@@ -1169,6 +1238,14 @@ document.addEventListener('contextmenu', e => { if (!e.target.closest('input, te
 // ---------- Démarrage ----------
 
 applyPrefs();
+const ctx = {
+  state, prefs, savePrefs, esc, md, toast, render, renderGrid, renderNav, openDetail, openExternal, canInstall, isTauri, isAdmin,
+  refreshCatalog, refreshStatus, refreshNews: () => refreshNews(), updateAll, installProject, launchProject, openAccount, openAdminPanel,
+  showOverlay, hideOverlays, checkUpdate, countdown, dateFr, relName, iconHtml, TYPES, PLATFORM_NAMES, pendingUpdates, bestAsset,
+  pickAsset, cmpVer, loadAdmin, goView, openSettings, setCoins, call: (...a) => invoke(...a), adminPendingHtml: adminHtml,
+};
+setupExtras(ctx);
+setupAdmin(ctx);
 renderAccountBtn();
 window.addEventListener('nl-auth-lost', () => { state.user = null; LS.del('nl.user'); renderAccountBtn(); render(); });
 // Retour du réseau : on actualise tout de suite
@@ -1177,16 +1254,19 @@ window.addEventListener('online', () => { refreshCatalog({ silent: true }); refr
 (async () => {
   try { await initNative(); } catch (e) { console.warn(e); }
   render();
+  renderBanner();
   await refreshCatalog();
   refreshStatus();
   refreshUser();
+  refreshNews();
+  setInterval(refreshNews, 5 * 60 * 1000);
   setInterval(refreshUser, 10 * 60 * 1000); // solde de pièces + versions en attente (admin)
   // Catalogue : vérifié toutes les minutes quand la fenêtre est visible (réponse minuscule si rien n'a changé),
   // toutes les 5 minutes sinon, et dès qu'on revient sur le launcher
   setInterval(() => { if (document.visibilityState === 'visible' || Date.now() - state.fetchedAt > 5 * 60 * 1000) refreshCatalog({ silent: true }); }, 60 * 1000);
   const comeBack = () => {
     if (document.visibilityState !== 'visible') return;
-    if (Date.now() - state.fetchedAt > 15 * 1000) refreshCatalog({ silent: true });
+    if (Date.now() - state.fetchedAt > 15 * 1000) { refreshCatalog({ silent: true }); refreshNews(); }
     if (isAdmin()) loadAdmin();
   };
   window.addEventListener('focus', comeBack);

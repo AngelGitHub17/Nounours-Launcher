@@ -7,6 +7,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/github.php';
 require_once __DIR__ . '/access.php';
 require_once __DIR__ . '/watch.php';
+require_once __DIR__ . '/community.php';
 
 function nl_norm_version(string $v): string
 {
@@ -205,6 +206,7 @@ function nl_abs_url(?string $u): ?string
 /** Projet formaté pour le launcher */
 function nl_fmt_project(array $p, string $channel, ?string $platform, bool $withHistory = false): array
 {
+    $channel = nl_effective_channel($p, $channel); // bêta réservée aux testeurs
     $platforms = nl_project_platforms($p);
     $latest = [];
     foreach (($platform !== null ? [$platform] : $platforms) as $pf) {
@@ -237,6 +239,9 @@ function nl_fmt_project(array $p, string $channel, ?string $platform, bool $with
         'upcoming'     => array_map(fn($r) => nl_fmt_release($r, $platform, $p), array_slice($upcoming, 0, 5)),
         'locked'       => (bool)array_filter($p['releases'], fn($r) => (int)$r['published'] && ((int)($r['lock_login'] ?? 0) || (int)($r['lock_coins'] ?? 0))),
         'updated_at'   => gmdate('c', strtotime($p['updated_at'] . ' UTC')),
+        'maintenance'  => (int)($p['maintenance'] ?? 0) ? ['on' => true, 'message' => (string)($p['maintenance_msg'] ?? '')] : null,
+        'beta'         => ($p['beta_mode'] ?? 'public') === 'testers' ? ($channel === 'beta' ? 'tester' : 'reserved') : 'public',
+        'minecraft'    => nl_mc_address($p),
     ];
     if ($withHistory) {
         $channels = nl_channels_for($channel);
@@ -298,4 +303,15 @@ function nl_default_icon(array $p): ?string
         if (is_file($f)) { return "$base/icons/" . basename($f) . '?v=' . filemtime($f); }
     }
     return null;
+}
+
+/** Serveur Minecraft du projet (vérification d'état en mc://hote:port) : adresse à mettre dans le jeu */
+function nl_mc_address(array $p): ?array
+{
+    $u = (string)($p['status_check_url'] ?? '');
+    if (stripos($u, 'mc://') !== 0) { return null; }
+    $host = (string)parse_url($u, PHP_URL_HOST);
+    if ($host === '') { return null; }
+    $port = (int)(parse_url($u, PHP_URL_PORT) ?: 25565);
+    return ['address' => $port === 25565 ? $host : "$host:$port"];
 }

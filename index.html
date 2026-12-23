@@ -34,10 +34,12 @@
         <div class="search">
           <span>⌕</span>
           <input id="search" type="search" placeholder="Rechercher…" autocomplete="off">
+          <button class="kbd" id="openPalette" title="Tout rechercher et lancer une action">Ctrl K</button>
         </div>
         <button class="btn primary hidden" id="updateAll"></button>
         <button class="iconbtn" id="refresh" title="Actualiser (F5)">⟳</button>
       </header>
+      <div id="banner" class="banner hidden"></div>
       <section id="content" class="content"></section>
       <button class="iconbtn" id="toTop" title="Revenir en haut">↑</button>
     </main>
@@ -51,6 +53,26 @@
     <div class="sheet small">
       <div class="sheet-head"><h2>Compte NounoursAccount</h2><button class="iconbtn" data-close>✕</button></div>
       <div class="sheet-body" id="accountBody"></div>
+    </div>
+  </div>
+
+  <!-- Palette de commandes (Ctrl+K) -->
+  <div id="palette" class="overlay hidden">
+    <div class="palette">
+      <input id="paletteInput" placeholder="Projet, version ou action (mettre à jour, réglages, code cadeau…)" autocomplete="off" spellcheck="false">
+      <div id="paletteList" class="pal-list"></div>
+      <div class="pal-foot"><span><kbd>↑</kbd><kbd>↓</kbd> choisir</span><span><kbd>Entrée</kbd> ouvrir</span><span><kbd>Ctrl</kbd>+<kbd>Entrée</kbd> lancer</span><span><kbd>Échap</kbd> fermer</span></div>
+    </div>
+  </div>
+
+  <!-- Pièces et codes cadeaux -->
+  <div id="coins" class="overlay hidden">
+    <div class="sheet small">
+      <div class="sheet-head"><h2>Mes pièces</h2><button class="iconbtn" data-close>✕</button></div>
+      <div class="sheet-body">
+        <div class="seg" id="coinsTabs"><button data-tab="history">Historique et déblocages</button><button data-tab="redeem">Code cadeau</button></div>
+        <div id="coinsBody"></div>
+      </div>
     </div>
   </div>
 
@@ -93,6 +115,7 @@
               <label for="prefStart">Page au démarrage</label>
               <select id="prefStart" data-pref-select="startView">
                 <option value="last">La dernière ouverte</option>
+                <option value="news">Quoi de neuf</option>
                 <option value="all">Tous les projets</option>
                 <option value="fav">Favoris</option>
                 <option value="mine">Mes applis</option>
@@ -110,6 +133,15 @@
           <label class="check"><input type="checkbox" data-pref-check="showDev"> Afficher les projets en développement</label>
           <label class="check"><input type="checkbox" data-pref-check="showArchived"> Afficher les projets archivés</label>
           <label class="check"><input type="checkbox" data-pref-check="groupByType"> Regrouper par type sur l'accueil</label>
+        </section>
+
+        <section class="settings-group">
+          <h3>Notifications</h3>
+          <label class="check"><input type="checkbox" data-notify="releases"> Nouvelles versions sorties</label>
+          <label class="check"><input type="checkbox" data-notify="upcoming"> Sorties programmées (1 h avant)</label>
+          <label class="check desktop-apps"><input type="checkbox" data-notify="updates"> Applis mises à jour automatiquement</label>
+          <label class="check"><input type="checkbox" data-notify="services"> Service qui tombe ou revient (serveur, sites…)</label>
+          <label class="check"><input type="checkbox" data-notify="news"> Annonces NounoursCorp</label>
         </section>
 
         <section class="settings-group desktop-only">
@@ -133,6 +165,7 @@
           <label class="check"><input type="checkbox" id="autoApps"> Mettre à jour automatiquement les applis installées</label>
           <p class="hint">Uniquement celles qui s'installent sans fenêtre (portables, AppImage, installeurs silencieux). Les autres affichent « Mettre à jour ».</p>
           <p class="hint">Dossier des applis portables : <span id="appsDir" class="mono">—</span></p>
+          <p class="hint">Fichiers téléchargés gardés : <b id="dlSize">—</b> <button class="btn sm ghost" id="cleanDownloads">Nettoyer</button></p>
         </div>
         <div class="field">
           <label>Mise à jour du launcher</label>
@@ -145,6 +178,11 @@
           <button class="btn" id="checkUpdate">Rechercher une mise à jour</button>
           <p class="hint" id="updateMsg"></p>
         </div>
+        </section>
+        <section class="settings-group">
+          <h3>Confidentialité</h3>
+          <label class="check"><input type="checkbox" id="statsOpt"> Envoyer des statistiques anonymes (installations, lancements)</label>
+          <p class="hint">Aucune donnée personnelle : juste un numéro d'appareil tiré au hasard, pour savoir quelles applis et quels systèmes sont utilisés.</p>
         </section>
         <details class="field">
           <summary>Avancé</summary>

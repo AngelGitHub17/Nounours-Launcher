@@ -186,6 +186,8 @@ function nl_check_minecraft(string $host, int $port): array
             'online'      => (int)($info['players']['online'] ?? 0),
             'max'         => (int)($info['players']['max'] ?? 0),
             'motd'        => preg_replace('/§./u', '', (string)$motd),
+            // Échantillon de pseudos connectés (le serveur en donne une douzaine au plus)
+            'players'     => array_values(array_filter(array_map(fn($p) => preg_replace('/§./u', '', (string)($p['name'] ?? '')), (array)($info['players']['sample'] ?? [])))),
         ],
     ];
 }

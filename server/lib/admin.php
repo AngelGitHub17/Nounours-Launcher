@@ -10,10 +10,24 @@ function nl_admin_dispatch(string $route): never
 
     if ($route === 'ci/release') {
         nl_require_ci();
+        register_shutdown_function(function (): void {
+            if (function_exists('fastcgi_finish_request')) { @fastcgi_finish_request(); }
+            try { nl_discord_tick(); } catch (Throwable) {}
+        });
         admin_ci_release();
     }
 
     nl_require_admin();
+    require_once __DIR__ . '/admin_community.php';
+    $extra = nl_admin_community_routes();
+    if (isset($extra[$route])) { ($extra[$route])(); }
+    // Une version peut sortir avec ces actions : annonce Discord après la réponse
+    if (in_array($route, ['admin/release/save', 'admin/release/schedule', 'admin/github/import', 'admin/folder/import'], true)) {
+        register_shutdown_function(function (): void {
+            if (function_exists('fastcgi_finish_request')) { @fastcgi_finish_request(); }
+            try { nl_discord_tick(); } catch (Throwable) {}
+        });
+    }
     match ($route) {
         'admin/whoami'         => nl_json(['ok' => true]),
         'admin/panel-link'     => admin_panel_link(),
@@ -72,6 +86,7 @@ function admin_settings(): never
         'downloads'    => (int)(nl_setting('dl:' . nl_config()['launcher_slug']) ?? 0),
         'github_token' => nl_gh_token() !== '',
         'server_version' => NL_SERVER_VERSION,
+        'discord'      => nl_discord_webhook() !== '',
     ]);
 }
 

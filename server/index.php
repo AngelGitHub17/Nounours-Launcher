@@ -119,7 +119,8 @@ body{margin:0;font:16px/1.55 system-ui,"Segoe UI",sans-serif;background:#0d1626;
 .lhero{display:grid;grid-template-columns:auto 1fr;gap:28px;align-items:center;padding:36px;border-radius:24px;margin-bottom:24px;color:#fff;
   background:radial-gradient(600px 300px at 10% 0%,#ffb44d55,transparent 60%),radial-gradient(700px 400px at 100% 100%,#2a7fd966,transparent 60%),linear-gradient(135deg,#1b2a4a,#0e1830)}
 .lhero img{width:132px;height:132px;border-radius:30px;box-shadow:0 18px 40px #0008}
-.lhero h1{margin:0 0 6px;font-size:2.3rem;line-height:1.1}
+.lhero h1{margin:0 0 6px;font-size:clamp(1.6rem,6vw,2.3rem);line-height:1.1;color:#fff;overflow-wrap:anywhere}
+.lhero p{color:#fff}
 .lhero p{margin:0 0 18px;opacity:.88;max-width:620px}
 .lhero .eyebrow{color:#ffd29a !important}
 .big-dl{font-size:1.08rem;padding:14px 24px !important}

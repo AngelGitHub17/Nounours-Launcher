@@ -2,6 +2,23 @@
 
 Pour publier une version : `npm run version:set X.Y.Z`, ajoute une section `## X.Y.Z` en haut de cette liste, puis commit et push sur `main`.
 
+## 0.4.0
+
+- **Quoi de neuf** : annonces NounoursCorp, dernières sorties, versions à venir avec compte à rebours, et bouton « Tout mettre à jour »
+- **Bandeau d'annonce** en haut du launcher (maintenance, nouveautés), masquable
+- **Notifications** : nouvelle version, sortie dans 1 h, appli mise à jour, service qui tombe ou revient, annonce (Réglages → Notifications)
+- **État des services** : sites, serveur Minecraft (joueurs connectés) et services en direct, avec l'historique des changements
+- **Jouer sur NSDKPlus en un clic** : installe le PandorPack, ajoute le serveur en tête de « Multijoueur », active le pack et ouvre Minecraft
+- **Recherche globale (Ctrl + K)** : projets, versions et actions (mettre à jour, réglages, code cadeau…)
+- **Mes pièces** : historique des gains et dépenses, versions débloquées, et **codes cadeaux**
+- **Raccourci** sur le bureau / dans le menu, **Réparer** une appli, **Nettoyer** les fichiers téléchargés
+- **Hors ligne** : les fiches et les notes de version restent lisibles
+- **Maintenance** : badge et message sur les projets concernés
+- **Bêta testeurs** : les comptes choisis reçoivent la bêta d'un projet
+- **Administration** : annonces, codes cadeaux, statistiques, bêta & testeurs, nouveau projet depuis GitHub, maintenance, Discord
+- NounoursOS : mises à jour du launcher par le système (APT), dépôt APT relancé à chaque version
+- Statistiques anonymes (désactivables dans Réglages → Confidentialité)
+
 ## 0.3.4
 
 - Nouveau logo : la tête d'ours NounoursCorp avec une flèche de téléchargement, assorti aux icônes des projets (Windows, macOS, Linux, Android, iOS)

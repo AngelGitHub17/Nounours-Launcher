@@ -198,3 +198,18 @@ jobs:
             exit 0
           fi
           ./scripts/publish-catalog.sh
+
+      - name: Mettre à jour le dépôt APT de NounoursOS
+        # Facultatif : sans ce secret, NounoursOS récupère la version la nuit suivante (publication quotidienne).
+        # Secret NOUNOURSOS_APT_TOKEN = jeton « fine-grained » limité à nounoursos-apt, permission Actions : lecture et écriture.
+        if: needs.prepare.outputs.prerelease != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.NOUNOURSOS_APT_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "NounoursOS recevra cette version à la prochaine publication quotidienne du dépôt APT."
+            exit 0
+          fi
+          gh workflow run publier.yml -R AngelGitHub17/nounoursos-apt --ref main \
+            && echo "Publication du dépôt APT NounoursOS lancée." \
+            || echo "::warning::Impossible de lancer la publication du dépôt APT NounoursOS (jeton NOUNOURSOS_APT_TOKEN ?)"

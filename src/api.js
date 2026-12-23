@@ -86,7 +86,31 @@ export async function loadStatus() {
 }
 
 export async function loadProject(slug, platform, channel) {
-  return (await getJson('project', { slug, platform, channel })).data.project;
+  // Copie locale de chaque fiche : notes de version lisibles hors ligne
+  const key = `nl.project.${slug}.${platform}.${channel}`;
+  try {
+    const p = (await getJson('project', { slug, platform, channel })).data.project;
+    try { LS.set(key, p); } catch { /* stockage plein : tant pis pour la copie */ }
+    return p;
+  } catch (e) {
+    const cached = LS.get(key);
+    if (cached && e.network) return { ...cached, offline: true };
+    throw e;
+  }
+}
+
+/** Quoi de neuf (annonces, sorties récentes, à venir), avec copie hors ligne */
+export async function loadNews(platform, channel) {
+  const key = `nl.news.${platform}.${channel}`;
+  try {
+    const d = (await getJson('news', { platform, channel })).data;
+    LS.set(key, { ...d, fetchedAt: Date.now() });
+    return { ...d, offline: false };
+  } catch (e) {
+    const cached = LS.get(key);
+    if (cached) return { ...cached, offline: true };
+    throw e;
+  }
 }
 
 export function clearCache() {
@@ -106,3 +130,19 @@ export const unlockRelease = id => post('unlock', { release_id: id });
 
 /** Routes d'administration (compte admin NounoursAccount connecté au launcher) */
 export const adminCall = (route, body = {}) => post('admin/' + route, body);
+
+/** Solde, mouvements de pièces et versions débloquées du compte */
+export const meCoins = () => getJson('me/coins').then(r => r.data);
+/** Code cadeau : { ok, kind, message, balance } */
+export const redeemCode = code => post('redeem', { code });
+
+/** Statistiques anonymes (installation, mise à jour, lancement, retrait) — jamais bloquantes */
+export function statsEvent(event, slug, version, platform) {
+  let device = LS.get('nl.device');
+  if (!device) {
+    device = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+    LS.set('nl.device', device);
+  }
+  if (LS.get('nl.prefs', {}).stats === false) return;
+  post('stats/event', { event, slug, version, platform, device }).catch(() => {});
+}

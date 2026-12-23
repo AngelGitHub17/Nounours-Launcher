@@ -17,4 +17,6 @@ if (PHP_SAPI !== 'cli') {
 }
 nl_ensure_schema();
 $new = nl_watch_tick(true);
+$posted = nl_discord_tick();
+if ($posted) { echo "Annoncées sur Discord : $posted\n"; }
 echo $new ? 'Nouvelles versions : ' . implode(', ', $new) . "\n" : "Rien de nouveau\n";

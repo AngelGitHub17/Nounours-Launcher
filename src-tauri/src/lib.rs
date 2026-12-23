@@ -6,6 +6,8 @@
 mod apps;
 #[cfg(desktop)]
 mod detect;
+#[cfg(desktop)]
+mod minecraft;
 
 #[cfg(desktop)]
 use tauri::Manager;
@@ -95,6 +97,11 @@ pub fn run() {
         apps::install_app,
         apps::launch_app,
         apps::remove_app,
+        apps::create_shortcut,
+        apps::downloads_size,
+        apps::clean_downloads,
+        minecraft::play_minecraft,
+        minecraft::system_info,
         open_admin_window,
     ]);
     #[cfg(mobile)]
@@ -102,6 +109,7 @@ pub fn run() {
 
     builder
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_process::init())
         .run(tauri::generate_context!())
         .expect("erreur au démarrage de NounoursLauncher");

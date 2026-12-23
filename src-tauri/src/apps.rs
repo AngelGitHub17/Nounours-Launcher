@@ -690,6 +690,127 @@ fn launch_target(path: &Path) -> R<()> {
     res.map(|_| ()).map_err(|e| format!("Impossible de lancer l'appli : {e}"))
 }
 
+// ---------- Raccourcis et nettoyage ----------
+
+/// Nom de fichier sûr pour un raccourci (« NounoursTV », « RzParty »…)
+fn shortcut_name(name: &str) -> String {
+    let n: String = name.chars().filter(|c| !"\\/:*?\"<>|".contains(*c)).collect();
+    let n = n.trim().trim_matches('.').to_string();
+    if n.is_empty() { "Appli NounoursCorp".into() } else { n }
+}
+
+/// Crée un raccourci vers une appli installée : bureau (+ menu Démarrer / applications)
+#[tauri::command]
+pub fn create_shortcut<Rt: Runtime>(app: AppHandle<Rt>, slug: String) -> R<String> {
+    check_slug(&slug)?;
+    let reg = load_registry(&app);
+    let entry = reg.get(&slug).ok_or("Cette appli n'est pas installée")?;
+    if entry.kind == "resourcepack" {
+        return Err("Un pack de ressources se lance depuis Minecraft".into());
+    }
+    let target = entry.launch.as_deref().map(PathBuf::from).filter(|p| p.exists())
+        .ok_or("Lance l'appli une fois depuis le launcher : il saura alors où elle se trouve")?;
+    let name = shortcut_name(entry.name.as_deref().unwrap_or(&slug));
+    make_shortcut(&target, &name)
+}
+
+#[cfg(windows)]
+fn make_shortcut(target: &Path, name: &str) -> R<String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    // Raccourci déjà existant (.lnk) : on le copie ; sinon WScript.Shell crée un vrai .lnk
+    let q = |s: &str| s.replace('\'', "''");
+    let script = format!(
+        "$ErrorActionPreference='Stop';\
+         $t='{t}';$n='{n}';\
+         $dirs=@([Environment]::GetFolderPath('Desktop'), (Join-Path ([Environment]::GetFolderPath('Programs')) 'NounoursCorp'));\
+         foreach($d in $dirs){{ New-Item -ItemType Directory -Force -Path $d | Out-Null;\
+           $l=Join-Path $d ($n+'.lnk');\
+           if($t.ToLower().EndsWith('.lnk')){{ Copy-Item -LiteralPath $t -Destination $l -Force }}\
+           else {{ $s=(New-Object -ComObject WScript.Shell).CreateShortcut($l); $s.TargetPath=$t; $s.WorkingDirectory=(Split-Path $t); $s.IconLocation=$t; $s.Save() }} }};\
+         Write-Output $dirs[0]",
+        t = q(&target.to_string_lossy()),
+        n = q(name)
+    );
+    let out = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &script])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(e2s)?;
+    if !out.status.success() {
+        return Err(format!("Raccourci impossible : {}", String::from_utf8_lossy(&out.stderr).trim()));
+    }
+    Ok("sur le bureau et dans le menu Démarrer".into())
+}
+
+#[cfg(target_os = "macos")]
+fn make_shortcut(target: &Path, name: &str) -> R<String> {
+    let home = std::env::var_os("HOME").map(PathBuf::from).ok_or("Dossier personnel introuvable")?;
+    let link = home.join("Desktop").join(name);
+    let _ = fs::remove_file(&link);
+    std::os::unix::fs::symlink(target, &link).map_err(|e| format!("Raccourci impossible : {e}"))?;
+    Ok("sur le bureau".into())
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn make_shortcut(target: &Path, name: &str) -> R<String> {
+    let home = std::env::var_os("HOME").map(PathBuf::from).ok_or("Dossier personnel introuvable")?;
+    let exec = if target.extension().is_some_and(|e| e == "desktop") {
+        // Déjà un lanceur : on le recopie tel quel
+        let body = fs::read_to_string(target).map_err(e2s)?;
+        return write_desktop_files(&home, name, &body);
+    } else {
+        target.to_string_lossy().replace('"', "\\\"")
+    };
+    let body = format!(
+        "[Desktop Entry]\nType=Application\nName={name}\nExec=\"{exec}\"\nPath={dir}\nTerminal=false\nCategories=NounoursCorp;\n",
+        dir = target.parent().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default()
+    );
+    write_desktop_files(&home, name, &body)
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn write_desktop_files(home: &Path, name: &str, body: &str) -> R<String> {
+    use std::os::unix::fs::PermissionsExt;
+    let file = format!("nounours-{}.desktop", name.to_lowercase().replace(' ', "-"));
+    let apps = home.join(".local/share/applications");
+    fs::create_dir_all(&apps).map_err(e2s)?;
+    let mut places = vec![apps.join(&file)];
+    // Bureau : XDG (Bureau, Desktop…) si présent
+    let desktop = Command::new("xdg-user-dir").arg("DESKTOP").output().ok()
+        .map(|o| PathBuf::from(String::from_utf8_lossy(&o.stdout).trim().to_string()))
+        .filter(|p| p.is_dir()).unwrap_or_else(|| home.join("Desktop"));
+    if desktop.is_dir() { places.push(desktop.join(&file)); }
+    for p in &places {
+        fs::write(p, body).map_err(|e| format!("Raccourci impossible : {e}"))?;
+        let _ = fs::set_permissions(p, fs::Permissions::from_mode(0o755));
+    }
+    Ok(if places.len() > 1 { "sur le bureau et dans le menu des applications".into() } else { "dans le menu des applications".into() })
+}
+
+/// Place occupée par les téléchargements gardés en cache (installeurs, archives)
+#[tauri::command]
+pub fn downloads_size<Rt: Runtime>(app: AppHandle<Rt>) -> R<u64> {
+    let dir = downloads_dir(&app)?;
+    Ok(fs::read_dir(&dir).map_err(e2s)?.flatten().filter_map(|e| e.metadata().ok()).filter(|m| m.is_file()).map(|m| m.len()).sum())
+}
+
+/// Supprime les fichiers téléchargés (jamais les applis installées) ; renvoie la place libérée
+#[tauri::command]
+pub fn clean_downloads<Rt: Runtime>(app: AppHandle<Rt>, state: State<'_, AppsState>) -> R<u64> {
+    let _guard = state.registry.lock().map_err(e2s)?; // pas pendant une installation
+    let dir = downloads_dir(&app)?;
+    let mut freed = 0;
+    for e in fs::read_dir(&dir).map_err(e2s)?.flatten() {
+        let p = e.path();
+        if let Ok(m) = e.metadata() {
+            let ok = if m.is_dir() { fs::remove_dir_all(&p).is_ok() } else { fs::remove_file(&p).is_ok() };
+            if ok && m.is_file() { freed += m.len(); }
+        }
+    }
+    Ok(freed)
+}
+
 /// Désinstalle une appli portable / AppImage, ou l'oublie simplement (installeurs du système)
 #[tauri::command]
 pub fn remove_app<Rt: Runtime>(app: AppHandle<Rt>, state: State<'_, AppsState>, slug: String) -> R<bool> {

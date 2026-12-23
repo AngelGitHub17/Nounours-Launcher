@@ -9,7 +9,7 @@ date_default_timezone_set('UTC'); // dates manipulées et stockées en UTC (le l
 
 const NL_API_VERSION = 1;
 /** Version des fichiers serveur : permet de vérifier que tout a bien été envoyé sur OVH (?r=meta) */
-const NL_SERVER_VERSION = '2026.11.12-v8-logo';
+const NL_SERVER_VERSION = '2026.12.23-v9-communaute';
 
 /** Plateformes reconnues par le catalogue */
 const NL_PLATFORMS = [
@@ -265,9 +265,9 @@ function nl_setting_set(string $key, ?string $value): void
 function nl_ensure_schema(): void
 {
     $dir = dirname(__DIR__) . '/cache';
-    if (is_file("$dir/.schema_v4")) { return; }
+    if (is_file("$dir/.schema_v5")) { return; }
     $flag = "$dir/.schema_v1";
-    if (is_file($flag)) { nl_migrate_v2(); nl_migrate_v3(); nl_migrate_v4(); return; }
+    if (is_file($flag)) { nl_migrate_v2(); nl_migrate_v3(); nl_migrate_v4(); nl_migrate_v5(); return; }
     $db = nl_db();
     $sql = (string)file_get_contents(dirname(__DIR__) . '/schema.sql');
     $sql = preg_replace('/^\s*--.*$/m', '', $sql) ?? '';
@@ -281,6 +281,33 @@ function nl_ensure_schema(): void
     nl_migrate_v2();
     nl_migrate_v3();
     nl_migrate_v4();
+    nl_migrate_v5();
+}
+
+/** v5 : annonces, maintenance, statistiques, codes cadeaux, bêta réservée aux testeurs, annonces Discord */
+function nl_migrate_v5(): void
+{
+    $db = nl_db();
+    if (!is_file(dirname(__DIR__) . '/cache/.schema_v4')) { nl_migrate_v4(); }
+    $add = [
+        ['nl_projects', 'beta_mode', "ENUM('public','testers') NOT NULL DEFAULT 'public'"],
+        ['nl_projects', 'maintenance', "TINYINT(1) NOT NULL DEFAULT 0"],
+        ['nl_projects', 'maintenance_msg', "VARCHAR(255) NULL"],
+        ['nl_projects', 'discord_announce', "TINYINT(1) NOT NULL DEFAULT 1"],
+        ['nl_releases', 'announced', "TINYINT(1) NOT NULL DEFAULT 0"],
+    ];
+    foreach ($add as [$t, $c, $def]) {
+        if (!nl_has_column($t, $c)) {
+            $db->exec("ALTER TABLE $t ADD COLUMN $c $def");
+            // Les versions déjà sorties ne sont pas annoncées sur Discord après coup
+            if ($c === 'announced') { $db->exec('UPDATE nl_releases SET announced = 1'); }
+        }
+    }
+    $sql = preg_replace('/^\s*--.*$/m', '', (string)file_get_contents(dirname(__DIR__) . '/schema.sql')) ?? '';
+    foreach (array_filter(array_map('trim', explode(';', $sql))) as $stmt) {
+        if (preg_match('/CREATE TABLE IF NOT EXISTS (nl_announcements|nl_events|nl_codes|nl_code_uses|nl_testers)\b/', $stmt)) { $db->exec($stmt); }
+    }
+    @file_put_contents(dirname(__DIR__) . '/cache/.schema_v5', gmdate('c'));
 }
 
 /** v4 : verrous (connexion, pièces), sorties programmées, surveillance, comptes du launcher */
